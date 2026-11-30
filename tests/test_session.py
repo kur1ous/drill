@@ -674,6 +674,16 @@ def test_render_answer_wraps_prose_and_keeps_code():
     assert lines[item + 1].startswith("      ")  # continuation hangs under the text
 
 
+@pytest.mark.parametrize("ansi", [False, True])
+@pytest.mark.parametrize("inline", ["```x = 1```", "````a ` b````"])
+def test_render_answer_keeps_prose_after_inline_backticks(inline, ansi):
+    term = Fake("")
+    term.ansi = ansi
+    lines = render_answer(term, f"{inline}\n\nProse continues\non the next line.")
+    assert lines[-1] == "    Prose continues on the next line."
+    assert len(lines) == 3
+
+
 @pytest.mark.parametrize("opener, literal_fence, closer", [
     ("````", "```", "````"),
     ("~~~", "```", "~~~"),
@@ -681,6 +691,7 @@ def test_render_answer_wraps_prose_and_keeps_code():
     ("```", "``` text", "```"),
     ("~~~", "~~~text", "  ~~~~ \t"),
     ("```", "    ```", "```"),
+    ("~~~python `example`", "```", "~~~"),
 ])
 @pytest.mark.parametrize("ansi", [False, True])
 def test_render_answer_keeps_code_until_matching_fence(opener, literal_fence, closer, ansi):

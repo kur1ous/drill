@@ -122,8 +122,9 @@ def render_answer(term: Terminal, answer: str) -> list[str]:
         stripped = line.strip()
         marker = _FENCE.match(line)
         if marker and (
-            fence is None or (
-                marker[1][0] == fence[0]
+            (fence is None and (marker[1][0] == "~" or "`" not in line[marker.end():])) or (
+                fence is not None
+                and marker[1][0] == fence[0]
                 and len(marker[1]) >= len(fence)
                 and not line[marker.end():].strip()
             )

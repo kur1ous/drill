@@ -84,9 +84,9 @@ def parse_markdown(text: str, deck: str = "", *, include_empty: bool = False) ->
         m = _FENCE.match(line)
         if m:
             marker = m.group(1)
-            if fence is None:
+            if fence is None and (marker[0] == "~" or "`" not in line[m.end():]):
                 fence = marker
-            elif (
+            elif fence is not None and (
                 marker[0] == fence[0]
                 and len(marker) >= len(fence)
                 and not line[m.end():].strip()

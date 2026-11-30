@@ -53,6 +53,22 @@ def test_longer_fence_needs_matching_close():
     assert len(cards) == 1 and "## still inside" in cards[0].answer
 
 
+@pytest.mark.parametrize("line", ["```x = 1```", "````a ` b````", "```python `example`"])
+def test_backticks_in_info_do_not_open_a_fence(line):
+    cards = parse_markdown(f"## Code\n{line}\n\n## Next\nAnswer\n")
+    assert [(card.question, card.answer) for card in cards] == [
+        ("Code", line), ("Next", "Answer"),
+    ]
+
+
+def test_tilde_fence_allows_backticks_in_info():
+    answer = "~~~python `example`\n## still code\n~~~"
+    cards = parse_markdown(f"## Code\n{answer}\n## Next\nAnswer\n")
+    assert [(card.question, card.answer) for card in cards] == [
+        ("Code", answer), ("Next", "Answer"),
+    ]
+
+
 @pytest.mark.parametrize("marker", ["```", "~~~"])
 @pytest.mark.parametrize("suffix", ["literal", " text", "\ttext"])
 def test_fence_with_trailing_content_does_not_close(marker, suffix):

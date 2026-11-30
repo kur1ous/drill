@@ -26,6 +26,18 @@ def test_no_command_prints_help(capsys):
     assert "usage: drill" in capsys.readouterr().err
 
 
+def test_cards_keeps_questions_after_inline_triple_backticks(tmp_path, capsys):
+    (tmp_path / "notes.md").write_text(
+        "## Show inline code\n```x = 1```\n\n## Next question\nNext answer\n",
+        encoding="utf-8",
+    )
+    assert main(["cards", str(tmp_path)]) == 0
+    output = capsys.readouterr()
+    assert "Show inline code" in output.out
+    assert "Next question" in output.out
+    assert output.err == ""
+
+
 def test_init_creates_valid_example_deck(tmp_path, capsys):
     directory = tmp_path / "nested" / "notes"
     assert main(["init", str(directory)]) == 0
