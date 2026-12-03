@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import random
 import re
+import shlex
+import subprocess
 import textwrap
 from collections import Counter
 from dataclasses import dataclass, field
@@ -13,7 +16,7 @@ from pathlib import Path
 from time import monotonic
 
 from drill.config import deck_settings
-from drill.deck import _CLOZE, _FENCE, Card, load_deck
+from drill.deck import _CLOZE, _FENCE, Card, DeckReadError, load_deck
 from drill.fsrs import DEFAULT_WEIGHTS, Grade
 from drill.schedule import CardState, apply_grade, preview_intervals
 from drill.store import Store
@@ -231,9 +234,35 @@ def _ask(term: Terminal, wanted: set[str]) -> str | None:
             return key.lower()
 
 
+def _edit_queue(queue: list[Card], position: int, root: Path) -> None:
+    card = queue[position]
+    source = (root / (card.deck + ".md")).resolve()
+    before = [(item.id, item.deck) for item in load_deck(root)]
+    try:
+        editor = shlex.split(os.environ.get("EDITOR", ""), posix=os.name != "nt")
+        if os.name == "nt":
+            # Keep Windows backslashes, but remove quotes around executable paths.
+            editor = [arg[1:-1] if arg[:1] in {"\"", "'"} and arg[-1:] == arg[:1]
+                      else arg for arg in editor]
+        if not editor or not editor[0]:
+            raise ValueError("set EDITOR to an editor that accepts +LINE FILE (for example, vim)")
+        subprocess.run([*editor, f"+{card.line}", str(source)], check=True)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        raise DeckReadError(f"cannot edit {source}: {exc}") from exc
+    # Load the whole folder so duplicate questions keep the same IDs as at startup.
+    cards = load_deck(root)
+    # A removed duplicate can donate its ID to a different card, even in another file.
+    if [(item.id, item.deck) for item in cards] != before:
+        raise DeckReadError(
+            f"{source}: deck structure changed; restart review to reload the queue"
+        )
+    fresh = {card.id: card for card in cards}
+    queue[:] = [fresh[card.id] for card in queue]
+
+
 def review(
     queue: list[Card], store: Store, term: Terminal, today: date, retention: float = 0.9,
-    *, deck_retentions: dict[str, float] | None = None,
+    *, root: Path, deck_retentions: dict[str, float] | None = None,
     weights: tuple[float, ...] = DEFAULT_WEIGHTS,
 ) -> Summary:
     summary = Summary()
@@ -271,14 +300,17 @@ def review(
             term.write("\n")
             if practice:
                 _write_text(term, "Practice only - schedule unchanged", dim=True)
-            _write_text(term, "space to show the answer   s to suspend   q to stop", dim=True)
+            _write_text(term, "space to show the answer   e to edit   s to suspend   q to stop", dim=True)
             undo_keys = {"u"} if last_grade is not None else set()
             if undo_keys:
                 _write_text(term, "u to undo the last grade", dim=True)
-            key = _ask(term, _REVEAL | undo_keys | {"s"})
+            key = _ask(term, _REVEAL | undo_keys | {"s", "e"})
             if key is None:
                 summary.finished = False
                 break
+            if key == "e":
+                _edit_queue(queue, position, root)
+                continue
             if key == "u":
                 if store.undo():
                     summary.reviewed -= 1
@@ -311,11 +343,14 @@ def review(
             if practice:
                 term.write("\n")
                 _write_text(term, "Practice only - schedule unchanged", dim=True)
-                _write_text(term, "space to continue   s to suspend   q to stop", dim=True)
-                key = _ask(term, _REVEAL | {"s"})
+                _write_text(term, "space to continue   e to edit   s to suspend   q to stop", dim=True)
+                key = _ask(term, _REVEAL | {"s", "e"})
                 if key is None:
                     summary.finished = False
                     break
+                if key == "e":
+                    _edit_queue(queue, position, root)
+                    continue
                 if key == "s":
                     store.suspend(card.id, card.deck, card.question, today)
                 last_grade = None
@@ -336,11 +371,14 @@ def review(
                         term.write(margin + label + "\n")
                     else:
                         _write_text(term, text)
-            _write_text(term, "s to suspend   q to stop", dim=True)
-            key = _ask(term, set(_GRADE_KEYS) | {"s"})
+            _write_text(term, "e to edit   s to suspend   q to stop", dim=True)
+            key = _ask(term, set(_GRADE_KEYS) | {"s", "e"})
             if key is None:
                 summary.finished = False
                 break
+            if key == "e":
+                _edit_queue(queue, position, root)
+                continue
             if key == "s":
                 store.suspend(card.id, card.deck, card.question, today)
                 last_grade = None
@@ -417,7 +455,7 @@ def run_review(
             _write_text(term, _next_line(next_due(states, live, today)))
             term.write("\n")
             return 0
-        summary = review(queue, store, term, today, retention, weights=weights,
+        summary = review(queue, store, term, today, retention, root=folder, weights=weights,
                          deck_retentions={deck: values["retention"]
                                           for deck, values in settings.items()
                                           if "retention" in values})

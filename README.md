@@ -82,6 +82,14 @@ untouched; if `example.md` already exists, init reports an error and exits with 
 
 The start screen shows the session's due and new card counts; press any key to begin.
 For each card: space shows the answer, then 1 again, 2 hard, 3 good, 4 easy.
+Press `e` on either side, including practice, to open the source heading in
+`$EDITOR`. The command receives `+LINE FILE`; use an editor supporting that
+syntax, such as `EDITOR='vim'` or `EDITOR='emacs -nw'`. Quote executable paths
+containing spaces. The editor must wait until you finish editing.
+Returning reloads the queued cards and shows the current question again;
+editing does not record a grade. Answer edits and cosmetic question edits keep
+history. Adding, removing, moving or changing the identity of cards stops the
+session with a restart message so the queue can be rebuilt.
 Review intervals always satisfy again <= hard < good < easy, with at least a day
 between hard, good and easy, including near the 36,500-day maximum.
 Intervals over two days get a small adjustment before grade ordering to spread reviews out.

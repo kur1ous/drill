@@ -5,7 +5,7 @@ import re
 import pytest
 
 from drill.cli import main
-from drill.deck import load_deck, parse_markdown
+from drill.deck import DeckReadError, load_deck, parse_markdown
 from drill.fsrs import Grade
 from drill.schedule import apply_grade, preview_intervals
 from drill.session import build_queue, render_answer, render_cloze, run_review
@@ -33,6 +33,110 @@ def make_deck(tmp_path, n=2):
     body = "".join(f"## Question {i}\nAnswer {i}\n\n" for i in range(1, n + 1))
     (tmp_path / "deck.md").write_text(body, encoding="utf-8")
     return tmp_path
+
+
+@pytest.mark.parametrize("keys", ["be 3", "b e 3", "b 1e  ", "b 1 e  "])
+def test_edit_from_either_side_and_practice(tmp_path, monkeypatch, keys):
+    folder = tmp_path / "notes with spaces"
+    folder.mkdir()
+    source = folder / "unit.one.md"
+    source.write_text("# Title\n\n## Question\nOld answer\n", encoding="utf-8")
+    original, = load_deck(folder)
+    monkeypatch.setenv("EDITOR", '"editor with spaces" --wait')
+    calls = []
+
+    def edit(command, *, check):
+        calls.append(command)
+        assert check is True
+        source.write_text("\n# Title\n\n## QUESTION?\nRevised answer\n", encoding="utf-8")
+
+    monkeypatch.setattr("drill.session.subprocess.run", edit)
+    term = Fake(keys)
+    assert run_review(source, None, 10, term, TODAY) == 0
+    assert calls == [["editor with spaces", "--wait", "+3", str(source.resolve())]]
+    assert "Revised answer" in term.text and "e to edit" in term.text
+    assert "Done. 1 card reviewed." in term.text
+    with Store(folder / ".drill.db") as store:
+        state, = store.states().values()
+        assert state.id == original.id and state.reps == 1
+        assert store.db.execute("SELECT COUNT(*) FROM reviews").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("body, keys", [
+    ("## Question <=>\nOld answer\n", "b 3e 3"),
+    ("## Question\n{{c1::Old}} and {{c2::answer}}\n", "b 3e 3"),
+    ("## Question\nOld answer\n", "be 1  "),
+])
+def test_edit_refreshes_variants_and_practice(tmp_path, monkeypatch, body, keys):
+    source = tmp_path / "deck.md"
+    source.write_text(body, encoding="utf-8")
+    before = load_deck(tmp_path)
+    monkeypatch.setenv("EDITOR", "vim")
+    monkeypatch.setattr("drill.session.subprocess.run", lambda *a, **kw:
+                        source.write_text(body.replace("Old", "Revised"), encoding="utf-8"))
+    term = Fake(keys)
+    assert run_review(tmp_path, None, 10, term, TODAY) == 0
+    assert "Revised" in term.text
+    with Store(tmp_path / ".drill.db") as store:
+        assert set(store.states()) == {card.id for card in before}
+        assert all(state.reps == 1 for state in store.states().values())
+
+
+@pytest.mark.parametrize("editor", [None, "", "   ", '"unterminated'])
+def test_invalid_editor_reports_friendly_error(tmp_path, monkeypatch, capsys, editor):
+    make_deck(tmp_path, 1)
+    if editor is None:
+        monkeypatch.delenv("EDITOR", raising=False)
+    else:
+        monkeypatch.setenv("EDITOR", editor)
+    monkeypatch.setattr("drill.term.system_terminal", lambda: Fake("be"))
+    assert main(["review", str(tmp_path)]) == 2
+    assert "cannot edit" in capsys.readouterr().err
+    with Store(tmp_path / ".drill.db") as store:
+        assert not store.states()
+
+
+@pytest.mark.parametrize("insert", [False, True])
+def test_edit_cannot_reassign_duplicate_history(tmp_path, monkeypatch, insert):
+    source = tmp_path / "a.md"
+    source.write_text("## Question\nFirst answer\n", encoding="utf-8")
+    (tmp_path / "b.md").write_text("## Question\nSecond answer\n", encoding="utf-8")
+    monkeypatch.setenv("EDITOR", "vim")
+    replacement = "## Question\nInserted answer\n## Question\nFirst answer\n" if insert else ""
+    monkeypatch.setattr("drill.session.subprocess.run", lambda *a, **kw:
+                        source.write_text(replacement, encoding="utf-8"))
+    with pytest.raises(DeckReadError, match="restart review"):
+        run_review(tmp_path, None, 10, Fake("be 3"), TODAY, only="a")
+    with Store(tmp_path / ".drill.db") as store:
+        assert not store.states()
+
+
+@pytest.mark.parametrize("change", ["renamed", "removed", "invalid", "missing", "launch", "exit"])
+def test_edit_failures_never_grade_stale_content(tmp_path, monkeypatch, change):
+    import subprocess
+
+    make_deck(tmp_path, 1)
+    source = tmp_path / "deck.md"
+    monkeypatch.setenv("EDITOR", "vim")
+
+    def edit(*args, **kwargs):
+        if change == "launch":
+            raise FileNotFoundError("no editor")
+        if change == "exit":
+            raise subprocess.CalledProcessError(1, args[0])
+        if change == "missing":
+            source.unlink()
+        elif change == "invalid":
+            source.write_bytes(b"\xff")
+        else:
+            source.write_text("## Different question\nNew answer\n" if change == "renamed"
+                              else "", encoding="utf-8")
+
+    monkeypatch.setattr("drill.session.subprocess.run", edit)
+    with pytest.raises(DeckReadError):
+        run_review(tmp_path, None, 10, Fake("be 3"), TODAY)
+    with Store(tmp_path / ".drill.db") as store:
+        assert not store.states()
 
 
 @pytest.mark.parametrize("ansi", [False, True])
