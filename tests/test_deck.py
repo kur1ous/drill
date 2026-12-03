@@ -1,6 +1,6 @@
 import pytest
 
-from drill.deck import check_deck, load_deck, normalize, parse_markdown
+from drill.deck import DeckReadError, check_deck, load_deck, normalize, parse_markdown
 
 SAMPLE = """\
 # Cell biology
@@ -20,6 +20,39 @@ Phospholipids move sideways.
 
 More detail.
 """
+
+
+def test_front_matter_preserves_tags_lines_and_card_identity(tmp_path):
+    note = "## Pair <=>\nAnswer\n## Cloze\n{{c1::one}} {{c2::two}}\n"
+    path = tmp_path / "notes.md"
+    path.write_text(note * 2, encoding="utf-8")
+    before = load_deck(tmp_path)
+    header = '\ufeff---\r\ntitle: Notes\r\ntags: [math, "two words", \'a,b\', math,]\r\n---\r\n'
+    path.write_bytes((header + note * 2).encode("utf-8"))
+    after = load_deck(tmp_path)
+    assert [c.id for c in after] == [c.id for c in before]
+    assert all(c.tags == ("math", "two words", "a,b") for c in after)
+    assert [c.line for c in after] == [c.line + 4 for c in before]
+    assert "notes.md:9:" in check_deck(tmp_path)[0]
+    path.write_bytes((header.replace("math", "science") + note * 2).encode("utf-8"))
+    assert [c.id for c in load_deck(tmp_path)] == [c.id for c in before]
+
+
+@pytest.mark.parametrize("header", ["", "---\ntags: []\n---\n", "---\ntitle: Notes\n---\n"])
+def test_missing_or_empty_tags_and_body_separators(header):
+    card, = parse_markdown(header + "## Q\nAnswer\n---\ntags: [body]\n")
+    assert card.tags == ()
+    assert card.answer == "Answer\n---\ntags: [body]"
+
+
+@pytest.mark.parametrize("header", [
+    "---\ntags: [a]\n", "---\ntags: a\n---\n", "---\ntags: [a,,b]\n---\n",
+    "---\ntags: ['']\n---\n", "---\ntags: [\" \" ]\n---\n",
+    "---\ntags: [a]\ntags: [b]\n---\n", "---\ntags: [a\n---\n",
+])
+def test_invalid_front_matter_names_the_deck(header):
+    with pytest.raises(DeckReadError, match=r"unit/notes\.md:\d+:"):
+        parse_markdown(header + "## Q\nAnswer\n", "unit/notes")
 
 
 def test_parses_questions_and_answers():

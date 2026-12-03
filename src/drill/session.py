@@ -376,6 +376,7 @@ def _next_line(upcoming: tuple[date, int] | None) -> str:
 def run_review(
     root: Path, db_path: Path | None, new_limit: int, term: Terminal, today: date,
     *, limit: int | None = None, only: str | None = None, order: str = "due",
+    tag: str | None = None,
     retention: float = 0.9,
     weights: tuple[float, ...] = DEFAULT_WEIGHTS,
     deck_rules: dict | None = None,
@@ -387,9 +388,13 @@ def run_review(
         cards = [c for c in cards if Path(c.deck) == Path(root.stem)]
     if only is not None:
         cards = [c for c in cards if fnmatchcase(c.deck, only)]
+    if tag is not None:
+        cards = [c for c in cards if tag in c.tags]
     if not cards:
         term.refresh_width()
         selection = f" matching {only!r}" if only is not None else ""
+        if tag is not None:
+            selection += f" tagged {tag!r}"
         _write_text(term, f"No cards found{selection} in {root}.")
         _write_text(term, "A card is a '## question' heading followed by its answer.")
         return 1

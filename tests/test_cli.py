@@ -21,6 +21,45 @@ def test_version(capsys):
     assert __version__ in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("selection, expected", [
+    ([], ["b", "unit/c"]), (["--only", "unit/*"], ["unit/c"]),
+    (["--only", "a"], []),
+])
+def test_review_tag_filters_after_assigning_duplicate_ids(tmp_path, monkeypatch, selection, expected):
+    for name, tags in [("a", ""), ("b", "math"), ("unit/c", "math, other"), ("d", "Math, mathematics")]:
+        path = tmp_path / f"{name}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"---\ntags: [{tags}]\n---\n## Same\nAnswer\n", encoding="utf-8")
+    ids = {c.id for c in load_deck(tmp_path) if c.deck in expected}
+    output = []
+    keys = iter("b" + " 3" * 4)
+    monkeypatch.setattr("drill.term.system_terminal", lambda: Terminal(
+        output.append, lambda: next(keys, EOF_KEY), ansi=False,
+    ))
+    assert main(["review", str(tmp_path), "--tag", "math", *selection]) == (0 if ids else 1)
+    if ids:
+        with Store(tmp_path / ".drill.db") as store:
+            assert set(store.states()) == ids
+    else:
+        assert "tagged 'math'" in "".join(output)
+        assert not (tmp_path / ".drill.db").exists()
+
+
+@pytest.mark.parametrize("tag, expected", [("math", 0), ("Math", 1), ("unknown", 1)])
+def test_review_tag_intersects_file_selection(deck_file, tag, expected):
+    deck_file.write_text("---\ntags: [math]\n---\n## Question\nAnswer\n", encoding="utf-8")
+    assert main(["review", str(deck_file), "--tag", tag]) == expected
+    assert (deck_file.parent / ".drill.db").exists() == (expected == 0)
+
+
+@pytest.mark.parametrize("command", ["review", "check", "cards", "stats", "forecast"])
+def test_invalid_tags_report_file_without_opening_database(tmp_path, capsys, command):
+    (tmp_path / "notes.md").write_text("---\ntags: broken\n---\n## Q\nA\n", encoding="utf-8")
+    assert main([command, str(tmp_path)]) == 2
+    assert "notes.md:2:" in capsys.readouterr().err
+    assert not (tmp_path / ".drill.db").exists()
+
+
 def test_no_command_prints_help(capsys):
     assert main([]) == 2
     assert "usage: drill" in capsys.readouterr().err

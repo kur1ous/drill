@@ -14,6 +14,7 @@ _QUESTION = re.compile(r"^##[ \t]+(\S.*?)(?:[ \t]+#+)?[ \t]*$")
 _EMPHASIS = re.compile(r"[*_`]+")
 _SPACE = re.compile(r"\s+")
 _CLOZE = re.compile(r"\{\{c([1-9][0-9]*)::([^{}]+)\}\}")
+_TAG = r'''"[^"\\]+"|'[^']+'|[^,\s\[\]{}"'\\#]+'''
 
 
 class DeckReadError(Exception):
@@ -29,6 +30,7 @@ class Card:
     line: int  # 1-based line of the heading, for error messages and editors
     reverse: bool = False
     cloze: int | None = None
+    tags: tuple[str, ...] = ()
 
 
 def normalize(question: str) -> str:
@@ -48,8 +50,34 @@ def _digest(*parts: str) -> str:
     return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:12]
 
 
+def _front_matter(lines: list[str], deck: str) -> tuple[int, tuple[str, ...]]:
+    if not lines or lines[0].strip() != "---":
+        return 0, ()
+    source = f"{deck}.md" if deck else "<text>"
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        raise DeckReadError(f"{source}:1: unclosed front matter (expected ---)")
+    tags: tuple[str, ...] = ()
+    found = False
+    for number, line in enumerate(lines[1:end], start=2):
+        if not re.match(r"^tags\s*:", line):
+            continue
+        value = line.split(":", 1)[1].strip()
+        if found or not re.fullmatch(rf"\[\s*(?:({_TAG})(?:\s*,\s*({_TAG}))*\s*,?)?\s*\]", value):
+            raise DeckReadError(f"{source}:{number}: expected one tags: [a, b] list")
+        found = True
+        names = [m.group() for m in re.finditer(_TAG, value[1:-1])]
+        names = [name[1:-1] if name[0] in "\"'" else name for name in names]
+        if any(not name.strip() for name in names):
+            raise DeckReadError(f"{source}:{number}: tags must not be empty")
+        tags = tuple(dict.fromkeys(names))
+    return end + 1, tags
+
+
 def parse_markdown(text: str, deck: str = "", *, include_empty: bool = False) -> list[Card]:
     """Parse one file's text. Ids here are provisional; see `load_deck`."""
+    lines = text.lstrip("\ufeff").splitlines()
+    offset, tags = _front_matter(lines, deck)
     cards: list[Card] = []
     question: str | None = None
     start = 0
@@ -69,17 +97,17 @@ def parse_markdown(text: str, deck: str = "", *, include_empty: bool = False) ->
                 for index in indices:
                     cards.append(Card(
                         _digest(normalize(front), "cloze", str(index)),
-                        deck, front, answer, start, cloze=index,
+                        deck, front, answer, start, cloze=index, tags=tags,
                     ))
                 return
-            cards.append(Card(_digest(normalize(front)), deck, front, answer, start))
+            cards.append(Card(_digest(normalize(front)), deck, front, answer, start, tags=tags))
             if reversible and answer.strip():
                 cards.append(Card(
                     _digest(normalize(front), "reverse"), deck, answer, front, start,
-                    reverse=True,
+                    reverse=True, tags=tags,
                 ))
 
-    for number, raw in enumerate(text.lstrip("﻿").splitlines(), start=1):
+    for number, raw in enumerate(lines[offset:], start=offset + 1):
         line = raw.rstrip("\r")
         m = _FENCE.match(line)
         if m:
@@ -133,7 +161,7 @@ def check_deck(root: Path | str) -> list[str]:
     issues: list[str] = []
     seen: dict[str, str] = {}
     for rel, text in _read_decks(root):
-        cards = parse_markdown(text, include_empty=True)
+        cards = parse_markdown(text, rel.with_suffix("").as_posix(), include_empty=True)
         if not any(card.answer.strip() for card in cards):
             issues.append(f"{rel.as_posix()}:1: no cards")
         seen_lines: set[int] = set()
@@ -182,7 +210,7 @@ def load_deck(root: Path | str) -> list[Card]:
                 card = Card(
                     _digest(*parts),
                     card.deck, card.question, card.answer, card.line, card.reverse,
-                    card.cloze,
+                    card.cloze, card.tags,
                 )
             cards.append(card)
     return cards

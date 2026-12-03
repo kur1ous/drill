@@ -42,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument(
         "--only", metavar="PATTERN", help="case-sensitive glob on deck names without .md"
     )
+    review.add_argument("--tag", metavar="NAME", help="review decks with this exact, case-sensitive tag")
     review.add_argument(
         "--new", type=int, metavar="N", help="new cards per day (config or default 10)"
     )
@@ -156,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return run_review(
                 args.dir, db_path, max(0, new_per_day), system_terminal(), date.today(),
-                limit=args.limit, only=args.only, order=order,
+                limit=args.limit, only=args.only, tag=args.tag, order=order,
                 retention=settings.get("retention", 0.9),
                 weights=settings.get("weights", DEFAULT_WEIGHTS),
                 deck_rules=deck_rules,

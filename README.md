@@ -30,6 +30,23 @@ Files can be nested in folders. A heading with no body is treated as a section
 title, not a card. `##` inside a fenced code block is left alone.
 Deck files must be UTF-8 text.
 
+Tag a file with front matter at its very start:
+
+```markdown
+---
+tags: [biology, exam]
+---
+```
+
+All cards in that file share the tags, including reversed and cloze cards.
+Use `drill review notes/ --tag exam` for an exact, case-sensitive match; it
+intersects with `--only` or a single-file selection. Changing tags keeps review
+history. Untagged files are excluded when `--tag` is set.
+The supported front matter is a `---`-delimited block with one inline `tags`
+list; other fields are ignored. Use single or double quotes around tags with
+spaces or commas (escape sequences are not supported). An empty list is allowed.
+Malformed tag lists or an unclosed block report the file and line with exit code 2.
+
 End a heading with ` <=>` to review it in both directions:
 
 ```markdown
